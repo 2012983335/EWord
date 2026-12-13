@@ -3,12 +3,56 @@ package com.chethan616.clearpdf.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.chethan616.clearpdf.ui.viewer.SignatureHandle
+import com.chethan616.clearpdf.ui.viewer.SignatureStyle
 import com.chethan616.clearpdf.ui.viewer.SignatureTransform
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
 
 class SignatureTransformTest {
+    @Test fun adjustmentsPreserveTransparencyAndRespectOpacity() {
+        fun red(style: SignatureStyle, value: Float) = style.matrix().let { it[0] * value + it[4] }
+        assertEquals(80f, red(SignatureStyle(), 80f), 0.001f)
+        assertEquals(40f, red(SignatureStyle(depth = 0.5f), 80f), 0.001f)
+        assertEquals(167.5f, red(SignatureStyle(depth = -0.5f), 80f), 0.001f)
+        assertTrue(red(SignatureStyle(contrast = 2f), 80f) < 80f)
+        assertTrue(red(SignatureStyle(contrast = 2f), 180f) > 180f)
+        for (contrast in listOf(0f, 1f, 2f)) for (opacity in listOf(0f, 0.25f, 1f)) {
+            val m = SignatureStyle(contrast, 0.5f, opacity).matrix()
+            assertTrue(m[19] <= 0f)
+            assertEquals(255f * opacity, m[18] * 255f + m[19], 0.001f)
+        }
+    }
+
+    @Test fun tinySignatureMovesFromOutsideWithoutJumpingToTheFinger() {
+        val tiny = SignatureTransform(Rect(120f, 150f, 140f, 162f), 32f)
+        val delta = Offset(15f, -8f)
+        for (start in listOf(Offset.Zero, Offset(300f, 600f), tiny.center)) {
+            assertEquals(tiny.moved(delta), tiny.drag(start, delta, 20f, 32f, controls = true))
+        }
+    }
+
+    @Test fun hiddenControlsCannotResizeOrRotate() {
+        val before = box()
+        val delta = Offset(22f, 16f)
+        val corner = before.handle(SignatureHandle.BottomRight)
+        val knob = before.point(Offset(0f, -82f))
+        for (start in listOf(corner, knob)) {
+            assertEquals(before.moved(delta), before.drag(start, delta, 20f, 32f, controls = false))
+        }
+        assertEquals(before.resized(SignatureHandle.BottomRight, delta), before.drag(corner, delta, 20f, 32f, true))
+        assertEquals(before.rotated(knob, knob + delta), before.drag(knob, delta, 20f, 32f, true))
+    }
+
+    @Test fun dragAtDifferentZoomLevelsTracksScreenDistance() {
+        val before = box(30f)
+        val screenDelta = Offset(40f, -32f)
+        for (scale in listOf(0.5f, 1f, 4f)) {
+            val after = before.drag(Offset.Zero, screenDelta / scale, 20f / scale, 32f / scale, true)
+            same(screenDelta, (after.center - before.center) * scale)
+        }
+    }
+
     private fun box(rotation: Float = 0f) = SignatureTransform(Rect(100f, 150f, 300f, 250f), rotation)
     private fun same(a: Offset, b: Offset) { assertEquals(a.x, b.x, 0.01f); assertEquals(a.y, b.y, 0.01f) }
     @Test fun allCornersKeepAspectAndTheOppositeCornerFixedAfterRotation() {

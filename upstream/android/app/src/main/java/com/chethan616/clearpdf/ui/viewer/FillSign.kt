@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -221,13 +223,14 @@ class SignaturePad(val initials: Boolean, val doc: OpenDocument?, val at: PagePo
  * image, then Done saves it (Save to device) and places it if a spot was tapped.
  */
 @Composable
-fun SignaturePadScreen(vm: AppViewModel, pad: SignaturePad, onPickImage: () -> Unit) {
+fun SignaturePadScreen(vm: AppViewModel, pad: SignaturePad, onPickImage: (fromFiles: Boolean) -> Unit) {
     val c = pdfColors
     val strokes = remember { mutableStateListOf<MutableList<Offset>>() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var save by remember { mutableStateOf(true) }
     val ink = Color(vm.toolPrefs.fillColor)
     val imported = vm.importedSignature
+    var fromFiles by remember { mutableStateOf(false) }
     val edits = remember(imported) { SignatureEraseHistory() }
     var editVersion by remember(imported) { mutableStateOf(0) }
     val actions = remember(imported, editVersion) { edits.actions }
@@ -235,6 +238,9 @@ fun SignaturePadScreen(vm: AppViewModel, pad: SignaturePad, onPickImage: () -> U
     var eraserWidth by remember { mutableStateOf(28f) }
     var erasing by remember { mutableStateOf(false) }
     var finishing by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler {
+        if (!finishing) { vm.signaturePad = null; vm.importedSignature = null }
+    }
     val scope = rememberCoroutineScope()
     val drawFirst = stringResource(if (pad.initials) R.string.fill_draw_initials_first else R.string.fill_draw_signature_first)
     val emptyImage = stringResource(R.string.signature_erase_empty)
@@ -265,9 +271,10 @@ fun SignaturePadScreen(vm: AppViewModel, pad: SignaturePad, onPickImage: () -> U
                 primary = true,
             )
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TabChip(stringResource(R.string.fill_tab_draw), imported == null) { if (!finishing && !erasing) vm.importedSignature = null }
-            TabChip(stringResource(R.string.fill_tab_image), imported != null) { if (!finishing && !erasing) onPickImage() }
+            TabChip(stringResource(R.string.fill_tab_image), imported != null && !fromFiles) { if (!finishing && !erasing) { fromFiles = false; onPickImage(false) } }
+            TabChip("文件", imported != null && fromFiles) { if (!finishing && !erasing) { fromFiles = true; onPickImage(true) } }
             TabChip("拍照", false) { if (!finishing && !erasing) vm.requestSignatureCamera(pad) }
         }
         if (imported != null) {

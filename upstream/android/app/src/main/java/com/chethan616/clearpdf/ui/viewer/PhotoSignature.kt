@@ -2,8 +2,9 @@ package com.chethan616.clearpdf.ui.viewer
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -12,10 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewModelScope
@@ -26,14 +24,12 @@ import java.io.File
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-data class SignaturePlacement(val doc: OpenDocument, val file: File, val page: Int, val rect: Rect, val rotation: Float = 0f)
+data class SignaturePlacement(val doc: OpenDocument, val file: File, val page: Int, val rect: Rect, val rotation: Float = 0f, val style: SignatureStyle = SignatureStyle())
 
 fun AppViewModel.requestSignatureCamera(pad: SignaturePad) {
     signatureMenu = null
@@ -78,7 +74,7 @@ fun AppViewModel.confirmSignaturePlacement() {
         val rendered = File(getApplication<android.app.Application>().cacheDir, "signature-render-${System.nanoTime()}.png")
         try {
             if (wordEditing === doc) check(commitWordPara(doc)) { "正文修改尚未提交，请重试" }
-            withContext(Dispatchers.IO) { SignatureRaster.write(placement.file, transform, rendered) }
+            withContext(Dispatchers.IO) { SignatureRaster.write(placement.file, transform, rendered, placement.style) }
             if (doc.isOffice) {
                 eng.command {
                     wordCommand(doc.id, "caret.docEnd", "{}")
@@ -111,53 +107,93 @@ fun AppViewModel.confirmSignaturePlacement() {
 }
 
 @Composable
-fun PhotoSignatureMenu(vm: AppViewModel, doc: OpenDocument) {
+fun PhotoSignatureMenu(vm: AppViewModel, doc: OpenDocument?, dismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = { vm.signatureMenu = null },
+        onDismissRequest = dismiss,
         title = { Text("签名") },
-        text = { Text("在白纸上用深色笔签名，拍照后裁剪。已保存的签名可以重复使用。") },
-        confirmButton = {
-            TextButton(onClick = {
-                vm.requestSignatureCamera(SignaturePad(false, doc, null))
-            }) { Text("拍照签名") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = {
-                    vm.signatureMenu = null
-                    vm.signatureLibrary = SignatureLibraryRequest(doc)
-                }) { Text("使用已保存签名") }
-                TextButton(onClick = { vm.signatureMenu = null }) { Text("取消") }
+        text = {
+            Column {
+                TextButton(onClick = { dismiss(); vm.signatureLibrary = SignatureLibraryRequest(doc) }) { Text("使用已保存签名") }
+                TextButton(onClick = { dismiss(); vm.signaturePad = SignaturePad(false, doc, null) }) { Text("手写 / 导入签名图片") }
+                TextButton(onClick = { dismiss(); vm.requestSignatureCamera(SignaturePad(false, doc, null)) }) { Text("拍照签名") }
             }
         },
+        confirmButton = { TextButton(onClick = dismiss) { Text("取消") } },
     )
 }
 
 @Composable
 fun PhotoSignatureOverlay(vm: AppViewModel, placement: SignaturePlacement) {
     val doc = placement.doc
-    val bitmap = remember(placement.file, placement.file.lastModified()) { decodeSignature(placement.file, 2048) } ?: return
-    val density = LocalDensity.current
-    var preview by remember(placement.file, placement.page) { mutableStateOf<SignatureTransform?>(null) }
-    val source = SignatureTransform(placement.rect, placement.rotation)
+    SignatureOverlay(doc.viewer, placement.page, placement.file,
+        SignatureTransform(placement.rect, placement.rotation), placement.style,
+        onCancel = { vm.signaturePlacement = null }, onError = { vm.tell("无法读取签名，请重新选择") },
+    ) { _, transform, style ->
+        vm.signaturePlacement = placement.copy(rect = transform.rect, rotation = transform.rotation, style = style)
+        vm.confirmSignaturePlacement()
+    }
+}
+
+@Composable
+fun SignatureOverlay(
+    viewer: ViewerState, page: Int, file: File, initial: SignatureTransform? = null,
+    initialStyle: SignatureStyle = SignatureStyle(), onCancel: () -> Unit, onError: () -> Unit,
+    onConfirm: (android.graphics.Bitmap, SignatureTransform, SignatureStyle) -> Unit,
+) {
+    val bitmap = remember(file) { decodeSignature(file, 2048) }
+    if (bitmap == null) {
+        androidx.compose.runtime.LaunchedEffect(file) { onCancel(); onError() }
+        return
+    }
+    var source by remember(file, page) { mutableStateOf(initial ?: run {
+        val size = viewer.pages[page]
+        val w = size.width / 3f
+        val h = w * bitmap.height / bitmap.width
+        SignatureTransform(Rect(0f, 0f, w, h).translate(Offset((size.width - w) / 2, (size.height - h) / 2)))
+            .constrained(size.width, size.height)
+    }) }
+    var preview by remember(file, page) { mutableStateOf<SignatureTransform?>(null) }
+    var style by remember(file) { mutableStateOf(initialStyle) }
+    val paint = remember(style) { style.paint() }
     val shown = preview ?: source
-    val a = doc.viewer.pageToScreen(placement.page, shown.rect.left, shown.rect.top)
-    val b = doc.viewer.pageToScreen(placement.page, shown.rect.right, shown.rect.bottom)
-    BackHandler { vm.signaturePlacement = null }
+    var adjust by remember { mutableStateOf(false) }
+    BackHandler(onBack = onCancel)
     Box(Modifier.fillMaxSize().zIndex(20f)) {
-        Image(bitmap.asImageBitmap(), "签名预览", contentScale = ContentScale.FillBounds,
-            modifier = Modifier.offset { IntOffset(a.x.roundToInt(), a.y.roundToInt()) }
-                .size(with(density) { (b.x - a.x).toDp() }, with(density) { (b.y - a.y).toDp() })
-                .graphicsLayer { rotationZ = shown.rotation })
-        SignatureHandles(doc, placement.page, source, shown, onPreview = { preview = it }, onCommit = {
-            vm.signaturePlacement = placement.copy(rect = it.rect, rotation = it.rotation)
-        })
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.White).navigationBarsPadding().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("四角等比缩放 · 侧边拉伸 · 上方手柄旋转")
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                TextButton(onClick = { vm.signaturePlacement = null }) { Text("取消") }
-                Button(onClick = vm::confirmSignaturePlacement, enabled = preview == null) { Text("确认签名") }
+        Canvas(Modifier.fillMaxSize()) {
+            val origin = viewer.pageToScreen(page, 0f, 0f)
+            val scale = viewer.pixelsPerPoint(page)
+            drawContext.canvas.nativeCanvas.apply {
+                save()
+                translate(origin.x, origin.y)
+                scale(scale, scale)
+                SignatureRaster.draw(this, bitmap, shown, paint)
+                restore()
             }
         }
+        SignatureHandles(viewer, page, source, shown, onPreview = { preview = it }, onCommit = { source = it })
+        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), tonalElevation = 3.dp) {
+            Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (adjust) {
+                    SignatureSlider("对比度", style.contrast, 0f..2f) { style = style.copy(contrast = it) }
+                    SignatureSlider("颜色深浅", style.depth, -1f..1f) { style = style.copy(depth = it) }
+                    SignatureSlider("不透明度", style.opacity, 0f..1f) { style = style.copy(opacity = it) }
+                } else Text("单指移动签名 · 双指移动或缩放文件 · 轻点切换边框", style = MaterialTheme.typography.labelSmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onCancel) { Text("取消") }
+                    TextButton(onClick = { adjust = !adjust }) { Text(if (adjust) "收起" else "调节") }
+                    if (adjust) TextButton(onClick = { style = SignatureStyle() }) { Text("重置") }
+                    Button(onClick = { onConfirm(bitmap, source, style) }, enabled = preview == null && style.opacity > 0f) { Text("确认签名") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignatureSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(76.dp))
+        Slider(value, change, Modifier.weight(1f), valueRange = range)
+        Text("${(value * 100).roundToInt()}%", Modifier.width(56.dp))
     }
 }

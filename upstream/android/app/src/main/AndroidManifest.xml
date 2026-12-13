@@ -113,6 +113,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/jpeg" />
                 <data android:mimeType="image/png" />
+                <data android:mimeType="image/webp" />
+                <data android:mimeType="image/bmp" />
+                <data android:mimeType="image/heic" />
+                <data android:mimeType="image/heif" />
             </intent-filter>
         </activity>
 
@@ -153,6 +157,5 @@
                 android:resource="@xml/file_paths" />
         </provider>
         <activity android:name="com.canhub.cropper.CropImageActivity" android:theme="@style/Theme.AppCompat.Light" android:exported="false" tools:replace="android:exported" />
-        <activity android:name=".ImageActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
     </application>
 </manifest>

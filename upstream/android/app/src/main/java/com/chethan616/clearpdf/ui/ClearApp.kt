@@ -98,7 +98,7 @@ import kotlinx.coroutines.delay
 
 /** The whole app: the glass stage with the tabs (or a document, or Settings), the dock, and every dialog. */
 @Composable
-fun ClearApp(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: () -> Unit) {
+fun ClearApp(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: (fromFiles: Boolean) -> Unit) {
     val overlays = remember { GlassOverlayHost() }
     ClearTheme(vm.theme) {
         PdfcraftTheme(vm.theme) {
@@ -110,9 +110,12 @@ fun ClearApp(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: () ->
 }
 
 @Composable
-private fun Shell(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: () -> Unit) {
+private fun Shell(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: (fromFiles: Boolean) -> Unit) {
     val c = clear
     var browseOptions by remember { mutableStateOf(false) }
+    val pickImages = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(), vm::importDocuments)
+    val importImages = { pickImages.launch(com.chethan616.clearpdf.engine.DocumentTypes.IMAGES) }
     val doc = vm.document
     var toast by remember { mutableStateOf<Message?>(null) }
     val scope = rememberCoroutineScope()
@@ -184,7 +187,7 @@ private fun Shell(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: 
                         r == "welcome" -> Onboarding(vm)
                         r == "settings" -> SettingsScreen(vm)
                         r.startsWith("note:") -> NoteEditor(vm, r.removePrefix("note:"))
-                        r == HomeTab.Files.name -> FilesScreen(vm) { browseOptions = true }
+                        r == HomeTab.Files.name -> FilesScreen(vm, importImages) { browseOptions = true }
                         r == HomeTab.Tools.name -> ToolsScreen(vm)
                         else -> JianHome(vm) { browseOptions = true }
                     }
@@ -206,6 +209,7 @@ private fun Shell(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: 
             // a tool's own screen opens over whatever it was started from: the desk or a document
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 vm.toolScreen?.let { ToolScreenHost(vm, it) }
+                vm.imageDocument?.let { key(it) { ImageScreen(vm, it) } }
                 vm.signaturePad?.let { SignaturePadScreen(vm, it, onPickSignatureImage) }
                 vm.certSign?.let { CertSignScreen(vm, it) }
                 vm.presenting?.let { d -> com.chethan616.clearpdf.ui.viewer.PresentMode(vm, d) { vm.presenting = null } }
@@ -234,8 +238,8 @@ private fun Shell(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: 
         },
     )
 
-    vm.signatureLibrary?.takeIf { it.doc === doc }?.let { com.chethan616.clearpdf.ui.viewer.SignatureLibrary(vm, it) }
-    vm.signatureMenu?.takeIf { it === doc }?.let { com.chethan616.clearpdf.ui.viewer.PhotoSignatureMenu(vm, it) }
+    vm.signatureLibrary?.takeIf { if (it.doc == null) vm.imageDocument != null else it.doc === doc }?.let { com.chethan616.clearpdf.ui.viewer.SignatureLibrary(vm, it) }
+    vm.signatureMenu?.takeIf { it === doc }?.let { com.chethan616.clearpdf.ui.viewer.PhotoSignatureMenu(vm, it) { vm.signatureMenu = null } }
     if (doc == null) vm.fileSheet?.let { (r, recent) -> FileActionsSheet(vm, r, recent) { vm.fileSheet = null } }
     // the loader only for an open that takes a while: a quick one shouldn't flash a spinner first
     var slowOpen by remember { mutableStateOf(false) }
@@ -250,6 +254,8 @@ private fun Shell(vm: AppViewModel, onBrowse: () -> Unit, onPickSignatureImage: 
     if (browseOptions) GlassDialog(onDismiss = { browseOptions = false }, title = stringResource(R.string.browse_documents),
         dismiss = stringResource(R.string.common_cancel)) {
         com.chethan616.clearpdf.ui.glass.GlassPill(onClick = { browseOptions = false; onBrowse() }) { Text(stringResource(R.string.browse_multiple_files)) }
+        Spacer(Modifier.height(12.dp))
+        com.chethan616.clearpdf.ui.glass.GlassPill(onClick = { browseOptions = false; importImages() }) { Text("导入图片") }
         Spacer(Modifier.height(12.dp))
         com.chethan616.clearpdf.ui.glass.GlassPill(onClick = { browseOptions = false; vm.requestFileAccess() }) { Text(stringResource(R.string.home_add_folder)) }
         Spacer(Modifier.height(12.dp))

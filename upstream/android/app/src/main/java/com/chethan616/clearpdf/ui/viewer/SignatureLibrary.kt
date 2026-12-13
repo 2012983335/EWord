@@ -34,7 +34,7 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class SignatureLibraryRequest(val doc: OpenDocument, val initials: Boolean = false, val at: PagePoint? = null)
+data class SignatureLibraryRequest(val doc: OpenDocument?, val initials: Boolean = false, val at: PagePoint? = null)
 
 @Composable
 fun SignatureLibrary(vm: AppViewModel, request: SignatureLibraryRequest) {
@@ -62,7 +62,8 @@ fun SignatureLibrary(vm: AppViewModel, request: SignatureLibraryRequest) {
                     .combinedClickable(hapticFeedbackEnabled = false, onClick = {
                         if (!deleting) {
                             vm.signatureLibrary = null
-                            vm.showSignaturePlacement(request.doc, file, request.at)
+                            if (request.doc == null) vm.imageDocument?.signature = file
+                            else vm.showSignaturePlacement(request.doc, file, request.at)
                         }
                     }, onLongClick = { deleting = true; haptics?.play(Feel.Bloom) })) {
                     thumbnail?.let { Image(it, "已保存签名", Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 28.dp)) }

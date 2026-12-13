@@ -332,7 +332,7 @@ class DocumentFiles(private val context: Context) {
          */
         fun safeName(name: String): String {
             val clean = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').ifEmpty { "Document" }
-            return if (clean.substringAfterLast('.', "").lowercase() in setOf("pdf", "jpg", "jpeg", "png", "zip", "html", "htm") || DocumentTypes.isOfficeName(clean)) clean else "$clean.pdf"
+            return if (clean.substringAfterLast('.', "").lowercase() in setOf("pdf", "zip", "html", "htm") || DocumentTypes.isImage(null, clean) || DocumentTypes.isOfficeName(clean)) clean else "$clean.pdf"
         }
 
         private fun sha(s: String): String =

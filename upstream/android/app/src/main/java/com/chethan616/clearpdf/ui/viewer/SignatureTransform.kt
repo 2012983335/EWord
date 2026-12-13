@@ -20,6 +20,18 @@ data class SignatureTransform(val rect: Rect, val rotation: Float = 0f) {
         return Rect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2)
     }
 
+    /** Only visible controls take precedence over dragging anywhere on the page. */
+    fun drag(start: Offset, delta: Offset, radius: Float, stem: Float, controls: Boolean): SignatureTransform {
+        if (!controls) return moved(delta)
+        val local = rotateVector(start - center, -rotation)
+        if ((local + Offset(0f, rect.height / 2 + stem)).getDistance() <= radius) return rotated(start, start + delta)
+        val innerX = rect.width / 2 - minOf(radius, rect.width / 4)
+        val innerY = rect.height / 2 - minOf(radius, rect.height / 4)
+        if (abs(local.x) < innerX && abs(local.y) < innerY) return moved(delta)
+        val nearest = SignatureHandle.entries.minBy { (handle(it) - start).getDistanceSquared() }
+        return if ((handle(nearest) - start).getDistance() <= radius) resized(nearest, delta) else moved(delta)
+    }
+
     fun moved(delta: Offset) = copy(rect = rect.translate(delta))
 
     fun resized(handle: SignatureHandle, delta: Offset): SignatureTransform {

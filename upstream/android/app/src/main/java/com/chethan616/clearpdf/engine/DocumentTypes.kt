@@ -49,8 +49,17 @@ object DocumentTypes {
     /** Plain text and Markdown, read by the Word engine. */
     val TEXT = arrayOf("text/plain", "text/markdown", "text/x-markdown")
 
+    private val imageTypes = mapOf(
+        "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg",
+        "webp" to "image/webp", "bmp" to "image/bmp", "heif" to "image/heif", "heic" to "image/heic",
+    )
+
+    fun isImage(mime: String?, name: String) =
+        extension(name) in imageTypes || mime?.substringBefore(';')?.lowercase() in imageTypes.values
+
     /** Everything the viewer opens. */
-    val OPENABLE = arrayOf(PDF, "image/jpeg", "image/png") + WORD + SLIDES + SHEETS + TEXT
+    val IMAGES = imageTypes.values.distinct().toTypedArray()
+    val OPENABLE = arrayOf(PDF) + IMAGES + WORD + SLIDES + SHEETS + TEXT
 
     private val WORD_EXTENSIONS = setOf("docx", "docm", "dotx", "dotm", "doc", "dot", "odt", "ott", "rtf")
     private val SLIDE_EXTENSIONS = setOf("pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "ppt", "pps", "pot", "odp", "otp", "fodp")
@@ -74,7 +83,7 @@ object DocumentTypes {
         in SLIDE_EXTENSIONS -> Kind.Slides
         in SHEET_EXTENSIONS -> Kind.Sheets
         in TEXT_EXTENSIONS -> Kind.Text
-        "jpg", "jpeg", "png" -> Kind.Images
+        in imageTypes -> Kind.Images
         else -> Kind.Pdf
     }
 
@@ -87,7 +96,7 @@ object DocumentTypes {
 
     /** Whether a file of type [mime] named [name] is one the viewer opens. */
     fun isOpenable(mime: String?, name: String) =
-        mime == PDF || mime in WORD || mime in SLIDES || mime in SHEETS || mime in TEXT || mime == "image/jpeg" || mime == "image/png" || extension(name) in setOf("pdf", "jpg", "jpeg", "png") || isOfficeName(name)
+        mime == PDF || mime in WORD || mime in SLIDES || mime in SHEETS || mime in TEXT || isImage(mime, name) || extension(name) == "pdf" || isOfficeName(name)
 
     /** A file name without its extension, as documents are titled (`Report.docx` → `Report`). */
     fun title(name: String): String =
@@ -118,9 +127,7 @@ object DocumentTypes {
         "txt" -> "text/plain"
         "html", "htm" -> "text/html"
         "zip" -> "application/zip"
-        "png" -> "image/png"
-        "jpg", "jpeg" -> "image/jpeg"
         "md", "markdown" -> "text/markdown"
-        else -> PDF
+        else -> imageTypes[extension(name)] ?: PDF
     }
 }

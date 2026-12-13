@@ -1,12 +1,9 @@
 package com.chethan616.clearpdf.ui.viewer
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -18,27 +15,65 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.chethan616.clearpdf.ui.OpenDocument
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Composable
-fun SignatureHandles(doc: OpenDocument, page: Int, source: SignatureTransform, shown: SignatureTransform,
+fun SignatureHandles(viewer: ViewerState, page: Int, source: SignatureTransform, shown: SignatureTransform,
     onPreview: (SignatureTransform?) -> Unit, onCommit: (SignatureTransform) -> Unit) {
+    var controls by remember { mutableStateOf(true) }
     val density = LocalDensity.current
-    val ppp = doc.viewer.pixelsPerPoint(page).coerceAtLeast(0.01f)
-    val origin = doc.viewer.pageToScreen(page, 0f, 0f)
-    fun screen(p: Offset) = origin + p * ppp
     val stem = with(density) { 32.dp.toPx() }
     val hitRadius = with(density) { 20.dp.toPx() }
-    val rotationPoint = source.point(Offset(0f, -source.rect.height / 2 - stem / ppp))
-    val initialBounds = source.bounds
-    val area = Rect(screen(initialBounds.topLeft), screen(initialBounds.bottomRight))
-        .expandTo(screen(rotationPoint)).inflate(hitRadius)
     val blue = Color(0xFF448AFF)
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize()
+        .semantics { contentDescription = "单指拖动签名，双指移动或缩放文件，轻点显示或隐藏操作框" }
+        .pointerInput(viewer, page, source) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                val scale = viewer.pixelsPerPoint(page)
+                val start = (down.position - viewer.pageToScreen(page, 0f, 0f)) / scale
+                val bounds = viewer.pages[page]
+                var multi = false
+                var next: SignatureTransform? = null
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (event.changes.any { it.isConsumed }) break
+                        event.changes.forEach { it.consume() }
+                        if (pressed.isEmpty()) {
+                            if (!multi) {
+                                val result = next
+                                if (result != null) onCommit(result)
+                                else if (event.changes.first().uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) controls = !controls
+                            }
+                            break
+                        }
+                        if (pressed.size >= 2) {
+                            // Drop any first-finger drift and ignore the trailing finger until all lift.
+                            multi = true
+                            onPreview(null)
+                            if (pressed.count { it.previousPressed } >= 2) {
+                                val pan = event.calculatePan()
+                                viewer.zoomBy(event.calculateZoom(), event.calculateCentroid(useCurrent = false))
+                                viewer.scrollBy(pan.x, pan.y)
+                            }
+                        } else if (!multi) {
+                            val delta = pressed.first().position - down.position
+                            if (next != null || delta.getDistance() > viewConfiguration.touchSlop) {
+                                next = source.drag(start, delta / scale, hitRadius / scale, stem / scale, controls)
+                                    .constrained(bounds.width, bounds.height)
+                                onPreview(next)
+                            }
+                        }
+                    }
+                } finally { onPreview(null) }
+            }
+        }) {
+        if (!controls) return@Canvas
+        val ppp = viewer.pixelsPerPoint(page)
+        fun screen(p: Offset) = viewer.pageToScreen(page, p.x, p.y)
         val c = screen(shown.center)
         val w = shown.rect.width * ppp; val h = shown.rect.height * ppp
         val rect = Rect(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2)
@@ -58,47 +93,4 @@ fun SignatureHandles(doc: OpenDocument, page: Int, source: SignatureTransform, s
             drawLine(blue, knob + Offset(-6.dp.toPx(), 2.dp.toPx()), knob + Offset(-7.dp.toPx(), -2.dp.toPx()), 1.8.dp.toPx())
         }
     }
-    Box(Modifier.offset { IntOffset(area.left.roundToInt(), area.top.roundToInt()) }
-        .size(with(density) { area.width.toDp() }, with(density) { area.height.toDp() })
-        .semantics { contentDescription = "拖动签名移动；四角等比缩放；侧边拉伸；上方手柄旋转" }
-        .pointerInput(source, origin, ppp) {
-            var delta = Offset.Zero
-            var start = Offset.Zero
-            var selected: SignatureHandle? = null
-            var rotating = false
-            var moving = false
-            var preview = source
-            detectDragGestures(
-                onDragStart = { position ->
-                    delta = Offset.Zero
-                    start = (area.topLeft + position - origin) / ppp
-                    rotating = (start - rotationPoint).getDistance() * ppp <= hitRadius
-                    val local = rotateVector(start - source.center, -source.rotation)
-                    val innerX = (source.rect.width / 2 - minOf(hitRadius / ppp, source.rect.width / 4)).coerceAtLeast(0f)
-                    val innerY = (source.rect.height / 2 - minOf(hitRadius / ppp, source.rect.height / 4)).coerceAtLeast(0f)
-                    moving = !rotating && abs(local.x) < innerX && abs(local.y) < innerY
-                    selected = if (rotating || moving) null else SignatureHandle.entries.minByOrNull { (source.handle(it) - start).getDistance() }
-                        ?.takeIf { (source.handle(it) - start).getDistance() * ppp <= hitRadius }
-                    if (!rotating && selected == null && abs(local.x) <= source.rect.width / 2 && abs(local.y) <= source.rect.height / 2) moving = true
-                    preview = source
-                },
-                onDrag = { change, amount ->
-                    if (rotating || moving || selected != null) {
-                        change.consume(); delta += amount / ppp
-                        val next = when {
-                            rotating -> source.rotated(start, start + delta)
-                            selected != null -> source.resized(selected!!, delta)
-                            else -> source.moved(delta)
-                        }
-                        val info = doc.info.pages[page]
-                        preview = next.constrained(info.width, info.height)
-                        onPreview(preview)
-                    }
-                },
-                onDragEnd = { if (rotating || moving || selected != null) onCommit(preview); onPreview(null) },
-                onDragCancel = { onPreview(null) },
-            )
-        })
 }
-
-private fun Rect.expandTo(point: Offset) = Rect(minOf(left, point.x), minOf(top, point.y), maxOf(right, point.x), maxOf(bottom, point.y))

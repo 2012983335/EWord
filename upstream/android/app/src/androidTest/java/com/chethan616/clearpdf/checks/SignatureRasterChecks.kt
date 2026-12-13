@@ -13,6 +13,8 @@ import com.chethan616.clearpdf.engine.OfflineTranslation
 import kotlinx.coroutines.runBlocking
 import com.chethan616.clearpdf.core.RenderedImage
 import com.chethan616.clearpdf.ui.viewer.SignatureRaster
+import com.chethan616.clearpdf.ui.viewer.SignatureStyle
+import com.chethan616.clearpdf.ui.viewer.hasTransparentInk
 import com.chethan616.clearpdf.ui.viewer.SignatureTransform
 import com.chethan616.clearpdf.ui.viewer.SignatureErase
 import com.chethan616.clearpdf.ui.viewer.SignatureEraseHistory
@@ -33,6 +35,26 @@ class SignatureRasterChecks : Instrumentation() {
             val source = Bitmap.createBitmap(100, 50, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(source)
             canvas.drawRect(10f, 5f, 90f, 45f, Paint().apply { color = Color.BLACK })
+            check(hasTransparentInk(source))
+            val picture = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+            check(!hasTransparentInk(picture))
+            picture.eraseColor(Color.WHITE)
+            check(!hasTransparentInk(picture))
+            val pale = SignatureStyle(depth = -0.5f, opacity = 0.5f)
+            val styled = SignatureRaster.render(source, 100f, 50f, 0f, pale)
+            check(Color.alpha(styled.getPixel(200, 100)) in 126..129)
+            check(Color.red(styled.getPixel(200, 100)) in 125..130)
+            check(Color.alpha(styled.getPixel(0, 0)) == 0)
+            val transform = SignatureTransform(Rect(50f, 25f, 150f, 75f))
+            SignatureRaster.draw(Canvas(picture), source, transform, pale.paint())
+            val copy = File(dir, "signed-picture.png")
+            copy.outputStream().use { check(picture.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            val reopened = BitmapFactory.decodeFile(copy.path)
+            check(reopened.width == 200 && reopened.height == 100)
+            check(Color.red(reopened.getPixel(100, 50)) in 189..193 && reopened.getPixel(51, 26) == Color.WHITE)
+            check(source.getPixel(50, 25) == Color.BLACK)
+            styled.recycle(); picture.recycle(); reopened.recycle()
+            report.putInt("imageChecks", 1)
             val history = SignatureEraseHistory()
             history.add(SignatureErase(listOf(Offset(40f, 20f), Offset(60f, 20f)), 8f))
             eraseSignature(source, history.actions)!!.let { cleaned ->

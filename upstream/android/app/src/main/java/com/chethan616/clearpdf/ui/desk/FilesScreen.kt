@@ -79,7 +79,7 @@ private const val PanelRows = 20
  * files grouped (by day, or by folder) in wash panels. A long press starts selecting.
  */
 @Composable
-fun FilesScreen(vm: AppViewModel, onBrowse: () -> Unit) {
+fun FilesScreen(vm: AppViewModel, importImages: () -> Unit, onBrowse: () -> Unit) {
     val c = clear
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -188,7 +188,7 @@ fun FilesScreen(vm: AppViewModel, onBrowse: () -> Unit) {
                         panels(vm, "d$bucket", if (bucket < 0) null else bucketLabels[bucket], list, recent = true)
                     }
                 }
-                item(key = "places") { Places(vm, onBrowse) { tab = 2 } }
+                item(key = "places") { Places(importImages, onBrowse) { tab = 2 } }
             }
             tab == 1 -> {
                 if (rows.isEmpty()) item(key = "empty1") { EmptyHero(stringResource(R.string.files_starred_empty_title), stringResource(R.string.files_starred_empty_body), accent = Candy.Tangerine) }
@@ -315,13 +315,13 @@ private fun SelectionHeader(vm: AppViewModel, recent: Boolean, onDelete: () -> U
 
 /** Where else files come from. */
 @Composable
-private fun Places(vm: AppViewModel, onBrowse: () -> Unit, onDevice: () -> Unit) {
+private fun Places(importImages: () -> Unit, onBrowse: () -> Unit, onDevice: () -> Unit) {
     Column {
         Text(stringResource(R.string.files_places), style = ClearType.Title, color = clear.ink, modifier = Modifier.padding(start = 24.dp, top = 26.dp, bottom = 8.dp))
         WashPanel(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
             Spacer(Modifier.height(4.dp))
             PlaceRow(LucideIcons.Smartphone, stringResource(R.string.home_on_this_device), Candy.Sky, onDevice)
-            PlaceRow(LucideIcons.Images, stringResource(R.string.home_photos), Candy.Lemon) { vm.pickPhotosToPdf() }
+            PlaceRow(LucideIcons.Images, stringResource(R.string.home_photos), Candy.Lemon, importImages)
             PlaceRow(LucideIcons.FolderOpen, stringResource(R.string.home_look_in_other_folders), Candy.Mint, onBrowse)
             Spacer(Modifier.height(4.dp))
         }

@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok -> vm.onScanPhoto(ok) }
     private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> vm.addImage(uri) }
     private val pickSignature = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(::cropSignature) }
+    private val pickSignatureFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::cropSignature) }
     private val pickScanPhotos = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importScanPhotos(it) }
     private val pickPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> vm.onPhotosPicked(uris) }
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(vm::addLocalFolder) }
@@ -131,7 +132,12 @@ class MainActivity : ComponentActivity() {
             ClearApp(
                 vm,
                 onBrowse = { launchSafely { pickPdf.launch(DocumentTypes.OPENABLE) } },
-                onPickSignatureImage = { launchSafely { pickSignature.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
+                onPickSignatureImage = { fromFiles ->
+                    launchSafely {
+                        if (fromFiles) pickSignatureFile.launch(DocumentTypes.IMAGES)
+                        else pickSignature.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                },
             )
         }
         // the glass shaders compile one per idle moment, so the first glass on screen doesn't pay for it

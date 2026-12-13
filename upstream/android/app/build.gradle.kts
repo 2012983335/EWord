@@ -404,7 +404,6 @@ dependencies {
     implementation(project(":officecompat"))
     implementation(files("libs/foxlet-v0.5.0.aar"))
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
-    implementation("com.burhanrashid52:photoeditor:3.1.1")
     implementation("com.vanniktech:android-image-cropper:4.7.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

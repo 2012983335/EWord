@@ -146,13 +146,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
      */
     fun open(uri: Uri, password: String? = null, fromOtherApp: Boolean = false, copy: File? = null, fromPreview: Boolean = false) {
         val imageName = runCatching { files.displayNameRaw(uri) }.getOrDefault(uri.lastPathSegment ?: "图片")
-        if (imageName.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png") || runCatching { getApplication<Application>().contentResolver.getType(uri) }.getOrNull() in setOf("image/jpeg", "image/png")) {
-            viewModelScope.launch {
-                files.keepAccess(uri)
-                withContext(Dispatchers.IO) { recents.touch(RecentFile(uri.toString(), imageName, System.currentTimeMillis(), 1, files.size(uri) ?: 0L)) }
-                refreshRecents()
-                intents.send(Intent(getApplication(), com.chethan616.clearpdf.ImageActivity::class.java).putExtra("name", imageName).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            }
+        if (DocumentTypes.isImage(runCatching { getApplication<Application>().contentResolver.getType(uri) }.getOrNull(), imageName)) {
+            imageDocument = ImageDocument(uri, imageName, pendingTool == FileTool.FillSign)
+            pendingTool = null
             return
         }
         otherAppUri = uri.takeIf { fromOtherApp }
@@ -204,6 +200,14 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                 if (document == null) expandingPreview = false
             }
         }
+    }
+
+    suspend fun rememberImage(uri: Uri, name: String) {
+        withContext(Dispatchers.IO) {
+            files.keepAccess(uri)
+            recents.touch(RecentFile(uri.toString(), name, System.currentTimeMillis(), 1, files.size(uri) ?: 0L))
+        }
+        refreshRecents()
     }
 
     /** Multi-select adds references to Recent; a single selection still opens immediately. */
@@ -1424,6 +1428,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Bumped when a saved signature is cleared or replaced, so the panel redraws. */
     var signaturesChanged by mutableStateOf(0)
 
+    var imageDocument by mutableStateOf<ImageDocument?>(null)
+
     /** A signature or initials being made. */
     var signaturePad by mutableStateOf<com.chethan616.clearpdf.ui.viewer.SignaturePad?>(null)
     var signatureMenu by mutableStateOf<OpenDocument?>(null)
@@ -1481,6 +1487,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     /** A signature or initials was made: save it (if asked) and place it where the page was tapped. */
     fun finishSignature(pad: com.chethan616.clearpdf.ui.viewer.SignaturePad, bitmap: android.graphics.Bitmap, save: Boolean) {
+        val image = imageDocument
         signaturePad = null
         importedSignature = null
         viewModelScope.launch {
@@ -1501,6 +1508,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                 val at = pad.at
                 if (doc != null) {
                     showSignaturePlacement(doc, target, at)
+                } else if (image != null) {
+                    image.signature = target
                 } else {
                     tell(text(if (pad.initials) R.string.msg_place_initials else R.string.msg_place_signature))
                 }
@@ -1529,6 +1538,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                     val scale = minOf(1f, 1200f / maxOf(src.width, src.height))
                     val bmp = android.graphics.Bitmap.createScaledBitmap(src, (src.width * scale).toInt().coerceAtLeast(1), (src.height * scale).toInt().coerceAtLeast(1), true)
                         .copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+                    if (com.chethan616.clearpdf.ui.viewer.hasTransparentInk(bmp)) return@runCatching bmp
                     val source = java.io.ByteArrayOutputStream().use { out ->
                         bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                         out.toByteArray()
